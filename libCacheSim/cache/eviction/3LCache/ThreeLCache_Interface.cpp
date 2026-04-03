@@ -13,13 +13,14 @@ extern "C" {
 typedef struct {
   void *ThreeLCache_cache;
   char *objective;
+  char *model;
   SimpleRequest ThreeLCache_req;
 
   std::pair<uint64_t, int32_t> to_evict_pair;
   cache_obj_t obj_tmp;
 } ThreeLCache_params_t;
 
-static const char *DEFAULT_PARAMS = "objective=byte-miss-ratio";
+static const char *DEFAULT_PARAMS = "objective=byte-miss-ratio,model=lightgbm";
 
 // ***********************************************************************
 // ****                                                               ****
@@ -93,6 +94,7 @@ cache_t *ThreeLCache_init(const common_cache_params_t ccache_params,
   // init
   params->ThreeLCache_cache = nullptr;
   params->objective = nullptr;
+  params->model = nullptr;
   params->to_evict_pair = std::make_pair(0, 0);
 
   ThreeLCache_parse_params(cache, DEFAULT_PARAMS);
@@ -108,11 +110,14 @@ cache_t *ThreeLCache_init(const common_cache_params_t ccache_params,
   std::map<string, string> params_map;
 
   params_map["objective"] = params->objective;
+  params_map["model"] = params->model;
 
   if (strcmp(params->objective, "object-miss-ratio") == 0) {
-    snprintf(cache->cache_name, CACHE_NAME_ARRAY_LEN, "%s", "ThreeLCache-OMR");
+    snprintf(cache->cache_name, CACHE_NAME_ARRAY_LEN, "ThreeLCache-OMR-%s",
+             params->model);
   } else if (strcasecmp(params->objective, "byte-miss-ratio") == 0) {
-    snprintf(cache->cache_name, CACHE_NAME_ARRAY_LEN, "%s", "ThreeLCache-BMR");
+    snprintf(cache->cache_name, CACHE_NAME_ARRAY_LEN, "ThreeLCache-BMR-%s",
+             params->model);
   } else {
     ERROR("ThreeLCache does not support objective %s\n", params->objective);
   }
@@ -136,6 +141,10 @@ static void ThreeLCache_free(cache_t *cache) {
   if (params->objective != NULL) {
     free(params->objective);
     params->objective = NULL;
+  }
+  if (params->model != NULL) {
+    free(params->model);
+    params->model = NULL;
   }
   my_free(sizeof(ThreeLCache_params_t), params);
   cache_struct_free(cache);
@@ -321,7 +330,8 @@ static int64_t ThreeLCache_get_occupied_byte(const cache_t *cache) {
 static const char *ThreeLCache_current_params(cache_t *cache,
                                               ThreeLCache_params_t *params) {
   static __thread char params_str[128];
-  int n = snprintf(params_str, 128, "objective=%s", params->objective);
+  int n = snprintf(params_str, 128, "objective=%s,model=%s", params->objective,
+                   params->model);
 
   snprintf(params_str + n, 128 - n, "\n");
 
@@ -359,6 +369,15 @@ static void ThreeLCache_parse_params(cache_t *cache,
       }
       params->objective = strdup(value);
       if (params->objective == NULL) {
+        ERROR("out of memory %s\n", strerror(errno));
+      }
+    } else if (strcasecmp(key, "model") == 0) {
+      if (params->model != NULL) {
+        free(params->model);
+        params->model = NULL;
+      }
+      params->model = strdup(value);
+      if (params->model == NULL) {
         ERROR("out of memory %s\n", strerror(errno));
       }
     } else if (strcasecmp(key, "print") == 0) {

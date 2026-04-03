@@ -5,6 +5,7 @@
 set(cachesim_sources_c
     main.c
     cli_parser.c
+    comparison_report.c
     sim.c
     ../cli_reader_utils.c
 )

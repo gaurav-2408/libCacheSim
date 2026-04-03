@@ -5,8 +5,10 @@
 #endif
 #include <assert.h>
 #include <libgen.h>
+#include <math.h>
 
 #include "internal.h"
+#include "comparison_report.h"
 #include "libCacheSim/cache.h"
 #include "libCacheSim/reader.h"
 #include "libCacheSim/simulator.h"
@@ -76,6 +78,10 @@ int main(int argc, char **argv) {
              (double)result[i].n_miss_byte / (double)result[i].n_req_byte);
     printf("%s", output_str);
     fprintf(output_file, "%s", output_str);
+    append_three_lcache_comparison(
+        args.ofilepath, args.reader->trace_path, result[i].cache_name,
+        result[i].cache_size, result[i].n_req, result[i].n_req_byte,
+        result[i].n_miss, result[i].n_miss_byte, NAN, NAN);
   }
   fclose(output_file);
 

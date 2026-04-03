@@ -1,7 +1,6 @@
 #ifndef WEBCACHESIM_ThreeLCache_H
 #define WEBCACHESIM_ThreeLCache_H
 
-#include <LightGBM/c_api.h>
 #include <assert.h>
 
 #include <cmath>
@@ -305,7 +304,7 @@ class ThreeLCacheCache : public webcachesim::Cache {
   double training_time = 0;
   double inference_time = 0;
 
-  BoosterHandle booster = nullptr;
+  void *booster = nullptr;
 
   unordered_map<string, string> training_params = {
       {"boosting", "gbdt"},     {"objective", "regression"},
@@ -316,10 +315,26 @@ class ThreeLCacheCache : public webcachesim::Cache {
   };
 
   unordered_map<string, string> inference_params;
+  unordered_map<string, string> xgboost_training_params = {
+      {"booster", "gbtree"},
+      {"objective", "reg:squarederror"},
+      {"eta", "0.1"},
+      {"max_depth", "5"},
+      {"subsample", "0.8"},
+      {"colsample_bytree", "0.8"},
+      {"verbosity", "0"},
+      {"nthread", "1"},
+      {"tree_method", "hist"},
+  };
 
   enum ObjectiveT : uint8_t { byte_miss_ratio = 0, object_miss_ratio = 1 };
-  // ObjectiveT objective = byte_miss_ratio;
+  enum ModelBackendT : uint8_t {
+    lightgbm_backend = 0,
+    xgboost_backend = 1
+  };
   ObjectiveT objective = byte_miss_ratio;
+  ModelBackendT model_backend = lightgbm_backend;
+  string model_name = "lightgbm";
 
   default_random_engine _generator = default_random_engine();
   uniform_int_distribution<std::size_t> _distribution =
@@ -334,14 +349,29 @@ class ThreeLCacheCache : public webcachesim::Cache {
         training_params["num_iterations"] = it.second;
       } else if (it.first == "learning_rate") {
         training_params["learning_rate"] = it.second;
+        xgboost_training_params["eta"] = it.second;
       } else if (it.first == "num_threads") {
         training_params["num_threads"] = it.second;
+        xgboost_training_params["nthread"] = it.second;
       } else if (it.first == "num_leaves") {
         training_params["num_leaves"] = it.second;
+        xgboost_training_params["max_depth"] =
+            to_string(max(1, (int)ceil(log2(stod(it.second)))));
       } else if (it.first == "byte_million_req") {
         byte_million_req = stoull(it.second);
       } else if (it.first == "sample_rate") {
         sample_rate = stoull(it.second);
+      } else if (it.first == "model") {
+        if (it.second == "lightgbm") {
+          model_backend = lightgbm_backend;
+          model_name = "lightgbm";
+        } else if (it.second == "xgboost") {
+          model_backend = xgboost_backend;
+          model_name = "xgboost";
+        } else {
+          cerr << "error: unknown model backend " << it.second << endl;
+          exit(-1);
+        }
       } else if (it.first == "objective") {
         if (it.second == "byte-miss-ratio")
           objective = byte_miss_ratio;
@@ -384,6 +414,8 @@ class ThreeLCacheCache : public webcachesim::Cache {
 
   void prediction(vector<int32_t> sampled_objects);
 
+  void free_booster();
+
   void sample();
 
   void update_stat_periodic() override;
@@ -418,12 +450,7 @@ class ThreeLCacheCache : public webcachesim::Cache {
     return distribution;
   }
 
-  ~ThreeLCacheCache() {
-    if (evcition_distribution) free(evcition_distribution);
-    if (object_distribution_n_eviction) free(object_distribution_n_eviction);
-    if (training_data) delete training_data;
-    if (booster) LGBM_BoosterFree(booster);
-  }
+  ~ThreeLCacheCache();
 };
 
 }  // namespace ThreeLCache

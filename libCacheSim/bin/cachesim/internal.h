@@ -12,7 +12,8 @@
 extern "C" {
 #endif
 
-#define N_ARGS 4
+#define N_REQUIRED_ARGS 4
+#define N_MAX_ARGS 5
 #define N_MAX_ALGO 16
 #define N_MAX_CACHE_SIZE 128
 #define OFILEPATH_LEN 128
@@ -20,10 +21,11 @@ extern "C" {
 /* This structure is used to communicate with parse_opt. */
 struct arguments {
   /* argument from the user */
-  char *args[N_ARGS];
+  char *args[N_MAX_ARGS];
   char *trace_path;
   char *eviction_algo[N_MAX_ALGO];
   int n_eviction_algo;
+  char *three_lcache_model;
   char *admission_algo;
   char *prefetch_algo;
   uint64_t cache_sizes[N_MAX_CACHE_SIZE];

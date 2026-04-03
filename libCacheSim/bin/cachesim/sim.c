@@ -1,5 +1,7 @@
 #include "libCacheSim/cache.h"
 #include "libCacheSim/reader.h"
+#include "comparison_report.h"
+#include <math.h>
 #include "utils/include/mymath.h"
 #include "utils/include/mystr.h"
 #include "utils/include/mysys.h"
@@ -75,6 +77,7 @@ void simulate(reader_t *reader, cache_t *cache, int report_interval,
   }
 
   double runtime = gettime() - start_time;
+  double throughput_mqps = runtime > 0 ? (double)req_cnt / 1000000.0 / runtime : NAN;
 
   char output_str[1024];
   char size_str[64];
@@ -88,15 +91,14 @@ void simulate(reader_t *reader, cache_t *cache, int report_interval,
              "%.2lf MQPS\n",
              reader->trace_path, detailed_cache_name, size_str,
              (unsigned long)req_cnt, (double)miss_cnt / (double)req_cnt,
-             (double)req_cnt / 1000000.0 / runtime);
+             throughput_mqps);
   } else {
     snprintf(output_str, 1024,
              "%s %s cache size %8lld, %16lu req, miss ratio %.4lf, throughput "
              "%.2lf MQPS\n",
              reader->trace_path, detailed_cache_name,
              (long long)cache->cache_size, (unsigned long)req_cnt,
-             (double)miss_cnt / (double)req_cnt,
-             (double)req_cnt / 1000000.0 / runtime);
+             (double)miss_cnt / (double)req_cnt, throughput_mqps);
   }
 
 #pragma GCC diagnostic pop
@@ -115,6 +117,9 @@ void simulate(reader_t *reader, cache_t *cache, int report_interval,
   }
   fprintf(output_file, "%s", output_str);
   fclose(output_file);
+  append_three_lcache_comparison(ofilepath, reader->trace_path, cache->cache_name,
+                                 cache->cache_size, req_cnt, req_byte, miss_cnt,
+                                 miss_byte, runtime, throughput_mqps);
 
 #if defined(TRACK_EVICTION_V_AGE)
   while (cache->get_occupied_byte(cache) > 0) {

@@ -22,6 +22,7 @@ static void set_cache_size(struct arguments *args, reader_t *reader);
 static int conv_cache_sizes(char *cache_size_str, struct arguments *args);
 
 static void parse_eviction_algo(struct arguments *args, const char *arg);
+static bool has_three_lcache_algo(const struct arguments *args);
 
 const char *argp_program_version = "cachesim 0.0.1";
 const char *argp_program_bug_address =
@@ -170,7 +171,7 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state) {
       arguments->print_head_req = is_true(arg) ? true : false;
       break;
     case ARGP_KEY_ARG:
-      if (state->arg_num >= N_ARGS) {
+      if (state->arg_num >= N_MAX_ARGS) {
         printf("found too many arguments, current %s\n", arg);
         argp_usage(state);
         exit(1);
@@ -178,7 +179,7 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state) {
       arguments->args[state->arg_num] = arg;
       break;
     case ARGP_KEY_END:
-      if (state->arg_num < N_ARGS) {
+      if (state->arg_num < N_REQUIRED_ARGS) {
         printf("not enough arguments found\n");
         argp_usage(state);
         exit(1);
@@ -195,7 +196,8 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state) {
    A description of the non-option command-line arguments
      that we accept.
 */
-static char args_doc[] = "trace_path trace_type eviction_algo cache_size";
+static char args_doc[] =
+    "trace_path trace_type eviction_algo cache_size [model_backend]";
 
 /* Program documentation. */
 static char doc[] =
@@ -216,6 +218,7 @@ static void init_arg(struct arguments *args) {
 
   args->trace_path = NULL;
   args->eviction_params = NULL;
+  args->three_lcache_model = NULL;
   args->admission_algo = NULL;
   args->prefetch_algo = NULL;
   args->admission_params = NULL;
@@ -251,6 +254,9 @@ void free_arg(struct arguments *args) {
   }
   if (args->admission_params) {
     free(args->admission_params);
+  }
+  if (args->three_lcache_model) {
+    free(args->three_lcache_model);
   }
 
   for (int i = 0; i < args->n_eviction_algo; i++) {
@@ -292,7 +298,17 @@ void parse_cmd(int argc, char *argv[], struct arguments *args) {
    * because we allow user to specify the cache size as fraction of the
    * working set size, and the working set size can only be calculated
    * after we set up the reader */
-  assert(N_ARGS == 4);
+  assert(N_REQUIRED_ARGS == 4);
+
+  if (args->args[4] != NULL) {
+    if (!has_three_lcache_algo(args)) {
+      ERROR("model backend argument is only supported with 3LCache\n");
+      exit(1);
+    }
+    args->three_lcache_model = strdup(args->args[4]);
+  } else if (has_three_lcache_algo(args)) {
+    args->three_lcache_model = strdup("lightgbm");
+  }
 
   if (args->ofilepath[0] == '\0') {
     char *trace_filename = rindex(args->trace_path, '/');
@@ -347,7 +363,8 @@ void parse_cmd(int argc, char *argv[], struct arguments *args) {
       int idx = i * args->n_cache_size + j;
       args->caches[idx] = create_cache(
           args->trace_path, args->eviction_algo[i], args->cache_sizes[j],
-          args->eviction_params, args->consider_obj_metadata);
+          args->eviction_params, args->consider_obj_metadata,
+          args->three_lcache_model);
 
       if (args->admission_algo != NULL) {
         args->caches[idx]->admissioner =
@@ -543,6 +560,10 @@ void print_parsed_args(struct arguments *args) {
     n += snprintf(output_str + n, OUTPUT_STR_LEN - n - 1,
                   ", eviction-params: %s", args->eviction_params);
 
+  if (args->three_lcache_model != NULL)
+    n += snprintf(output_str + n, OUTPUT_STR_LEN - n - 1,
+                  ", 3lcache-model: %s", args->three_lcache_model);
+
   if (args->use_ttl)
     n += snprintf(output_str + n, OUTPUT_STR_LEN - n - 1, ", use ttl");
 
@@ -559,6 +580,15 @@ void print_parsed_args(struct arguments *args) {
   INFO("%s", output_str);
 
 #undef OUTPUT_STR_LEN
+}
+
+static bool has_three_lcache_algo(const struct arguments *args) {
+  for (int i = 0; i < args->n_eviction_algo; i++) {
+    if (strcasecmp(args->eviction_algo[i], "3LCache") == 0) {
+      return true;
+    }
+  }
+  return false;
 }
 
 #ifdef __cplusplus

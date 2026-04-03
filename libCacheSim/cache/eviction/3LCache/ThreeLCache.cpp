@@ -1,7 +1,15 @@
 #include "ThreeLCache.hpp"
 
+#include <LightGBM/c_api.h>
 #include <algorithm>
 #include <chrono>
+#include <limits>
+
+#define BoosterHandle XGBoostBoosterHandle
+#define DMatrixHandle XGBoostDMatrixHandle
+#include <xgboost/c_api.h>
+#undef DMatrixHandle
+#undef BoosterHandle
 
 #include "utils.hpp"
 
@@ -9,37 +17,125 @@ using namespace chrono;
 using namespace std;
 using namespace ThreeLCache;
 
-void ThreeLCacheCache::train() {
-  auto timeBegin = chrono::system_clock::now();
-  if (booster) LGBM_BoosterFree(booster);
-  DatasetHandle trainData;
-  std::string params_str;
-  for (const auto &pair : training_params) {
-    params_str += pair.first + "=" + pair.second + " ";
+namespace {
+void check_lightgbm(int status, const char *op) {
+  if (status != 0) {
+    throw runtime_error(string(op) + ": " + LGBM_GetLastError());
   }
-  params_str.pop_back();  // Remove trailing space
+}
 
-  // Convert to C-style string (const char *)
-  const char *training_params_cstr = params_str.c_str();
-  LGBM_DatasetCreateFromCSR(static_cast<void *>(training_data->indptr.data()),
-                            C_API_DTYPE_INT32, training_data->indices.data(),
-                            static_cast<void *>(training_data->data.data()),
-                            C_API_DTYPE_FLOAT64, training_data->indptr.size(),
-                            training_data->data.size(), n_feature,
-                            training_params_cstr, nullptr, &trainData);
+void check_xgboost(int status, const char *op) {
+  if (status != 0) {
+    throw runtime_error(string(op) + ": " + XGBGetLastError());
+  }
+}
 
-  LGBM_DatasetSetField(trainData, "label",
-                       static_cast<void *>(training_data->labels.data()),
-                       training_data->labels.size(), C_API_DTYPE_FLOAT32);
-  LGBM_BoosterCreate(trainData, training_params_cstr, &booster);
-  for (int i = 0; i < stoi(training_params["num_iterations"]); i++) {
-    int isFinished;
-    LGBM_BoosterUpdateOneIter(booster, &isFinished);
-    if (isFinished) {
-      break;
+vector<float> csr_to_dense(const TrainingData *training_data, int32_t n_feature) {
+  size_t n_row = training_data->labels.size();
+  vector<float> dense(
+      n_row * static_cast<size_t>(n_feature),
+      numeric_limits<float>::quiet_NaN());
+  for (size_t row = 0; row < n_row; ++row) {
+    int32_t start = training_data->indptr[row];
+    int32_t end = training_data->indptr[row + 1];
+    for (int32_t idx = start; idx < end; ++idx) {
+      dense[row * static_cast<size_t>(n_feature) + training_data->indices[idx]] =
+          static_cast<float>(training_data->data[idx]);
     }
   }
-  LGBM_DatasetFree(trainData);
+  return dense;
+}
+}  // namespace
+
+void ThreeLCacheCache::free_booster() {
+  if (booster == nullptr) {
+    return;
+  }
+  if (model_backend == lightgbm_backend) {
+    LGBM_BoosterFree(reinterpret_cast<BoosterHandle>(booster));
+  } else {
+    XGBoosterFree(reinterpret_cast<XGBoostBoosterHandle>(booster));
+  }
+  booster = nullptr;
+}
+
+ThreeLCacheCache::~ThreeLCacheCache() {
+  if (evcition_distribution) free(evcition_distribution);
+  if (object_distribution_n_eviction) free(object_distribution_n_eviction);
+  if (training_data) delete training_data;
+  free_booster();
+}
+
+void ThreeLCacheCache::train() {
+  auto timeBegin = chrono::system_clock::now();
+  free_booster();
+  if (model_backend == lightgbm_backend) {
+    DatasetHandle trainData;
+    std::string params_str;
+    for (const auto &pair : training_params) {
+      params_str += pair.first + "=" + pair.second + " ";
+    }
+    params_str.pop_back();
+
+    const char *training_params_cstr = params_str.c_str();
+    check_lightgbm(
+        LGBM_DatasetCreateFromCSR(static_cast<void *>(training_data->indptr.data()),
+                                  C_API_DTYPE_INT32, training_data->indices.data(),
+                                  static_cast<void *>(training_data->data.data()),
+                                  C_API_DTYPE_FLOAT64, training_data->indptr.size(),
+                                  training_data->data.size(), n_feature,
+                                  training_params_cstr, nullptr, &trainData),
+        "LGBM_DatasetCreateFromCSR");
+
+    check_lightgbm(LGBM_DatasetSetField(
+                       trainData, "label",
+                       static_cast<void *>(training_data->labels.data()),
+                       training_data->labels.size(), C_API_DTYPE_FLOAT32),
+                   "LGBM_DatasetSetField");
+    BoosterHandle lgbm_booster = nullptr;
+    check_lightgbm(LGBM_BoosterCreate(trainData, training_params_cstr,
+                                      &lgbm_booster),
+                   "LGBM_BoosterCreate");
+    booster = reinterpret_cast<void *>(lgbm_booster);
+    for (int i = 0; i < stoi(training_params["num_iterations"]); i++) {
+      int isFinished;
+      check_lightgbm(
+          LGBM_BoosterUpdateOneIter(reinterpret_cast<BoosterHandle>(booster),
+                                    &isFinished),
+          "LGBM_BoosterUpdateOneIter");
+      if (isFinished) {
+        break;
+      }
+    }
+    LGBM_DatasetFree(trainData);
+  } else {
+    vector<float> dense = csr_to_dense(training_data, n_feature);
+    XGBoostDMatrixHandle trainData = nullptr;
+    check_xgboost(XGDMatrixCreateFromMat(dense.data(), training_data->labels.size(),
+                                         n_feature,
+                                         numeric_limits<float>::quiet_NaN(),
+                                         &trainData),
+                  "XGDMatrixCreateFromMat");
+    check_xgboost(XGDMatrixSetFloatInfo(trainData, "label",
+                                        training_data->labels.data(),
+                                        training_data->labels.size()),
+                  "XGDMatrixSetFloatInfo");
+    XGBoostBoosterHandle xgb_booster = nullptr;
+    XGBoostDMatrixHandle dmats[1] = {trainData};
+    check_xgboost(XGBoosterCreate(dmats, 1, &xgb_booster),
+                  "XGBoosterCreate");
+    for (const auto &pair : xgboost_training_params) {
+      check_xgboost(XGBoosterSetParam(xgb_booster, pair.first.c_str(),
+                                      pair.second.c_str()),
+                    "XGBoosterSetParam");
+    }
+    for (int i = 0; i < stoi(training_params["num_iterations"]); i++) {
+      check_xgboost(XGBoosterUpdateOneIter(xgb_booster, i, trainData),
+                    "XGBoosterUpdateOneIter");
+    }
+    booster = reinterpret_cast<void *>(xgb_booster);
+    XGDMatrixFree(trainData);
+  }
 
   pred_map.clear();
   pred_times.clear();
@@ -428,20 +524,48 @@ void ThreeLCacheCache::prediction(vector<int32_t> sampled_objects) {
 
     indptr[idx_row + 1] = idx_feature;
   }
-  int64_t len = 0;
   std::vector<double> scores(sample_nums);
-  std::string inference_params_str;
-  for (const auto &param : inference_params) {
-    inference_params_str += param.first + "=" + param.second + " ";
+  if (model_backend == lightgbm_backend) {
+    int64_t len = 0;
+    std::string inference_params_str;
+    for (const auto &param : inference_params) {
+      inference_params_str += param.first + "=" + param.second + " ";
+    }
+    inference_params_str.pop_back();
+    const char *inference_params_cstr = inference_params_str.c_str();
+    check_lightgbm(
+        LGBM_BoosterPredictForCSR(
+            reinterpret_cast<BoosterHandle>(booster),
+            static_cast<void *>(indptr.data()), C_API_DTYPE_INT32,
+            indices.data(), static_cast<void *>(data.data()), C_API_DTYPE_FLOAT64,
+            idx_row + 1, idx_feature, n_feature, C_API_PREDICT_NORMAL, 0, 0,
+            inference_params_cstr, &len, scores.data()),
+        "LGBM_BoosterPredictForCSR");
+  } else {
+    vector<float> dense(sample_nums * static_cast<size_t>(n_feature),
+                        numeric_limits<float>::quiet_NaN());
+    for (int row = 0; row < sample_nums; ++row) {
+      for (int32_t offset = indptr[row]; offset < indptr[row + 1]; ++offset) {
+        dense[row * static_cast<size_t>(n_feature) + indices[offset]] =
+            static_cast<float>(data[offset]);
+      }
+    }
+    XGBoostDMatrixHandle predData = nullptr;
+    check_xgboost(XGDMatrixCreateFromMat(dense.data(), sample_nums, n_feature,
+                                         numeric_limits<float>::quiet_NaN(),
+                                         &predData),
+                  "XGDMatrixCreateFromMat");
+    bst_ulong len = 0;
+    const float *out_result = nullptr;
+    check_xgboost(XGBoosterPredict(reinterpret_cast<XGBoostBoosterHandle>(booster),
+                                   predData, 0, 0, 0, &len, &out_result),
+                  "XGBoosterPredict");
+    for (bst_ulong i = 0; i < len && i < static_cast<bst_ulong>(sample_nums);
+         ++i) {
+      scores[i] = out_result[i];
+    }
+    XGDMatrixFree(predData);
   }
-  inference_params_str.pop_back();  // Remove trailing space
-  const char *inference_params_cstr = inference_params_str.c_str();
-  LGBM_BoosterPredictForCSR(
-      booster, static_cast<void *>(indptr.data()), C_API_DTYPE_INT32,
-      indices.data(), static_cast<void *>(data.data()), C_API_DTYPE_FLOAT64,
-      idx_row + 1, idx_feature,
-      n_feature,  // remove future t
-      C_API_PREDICT_NORMAL, 0, 0, inference_params_cstr, &len, scores.data());
   float _distance;
   if (objective == byte_miss_ratio) {
     for (int i = 0; i < sample_nums; ++i) {

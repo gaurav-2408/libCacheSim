@@ -18,7 +18,8 @@ static inline cache_t *create_cache(const char *trace_path,
                                     const char *eviction_algo,
                                     const uint64_t cache_size,
                                     const char *eviction_params,
-                                    const bool consider_obj_metadata) {
+                                    const bool consider_obj_metadata,
+                                    const char *three_lcache_model) {
   common_cache_params_t cc_params = {
       .cache_size = cache_size,
       .default_ttl = 86400 * 300,
@@ -98,7 +99,32 @@ static inline cache_t *create_cache(const char *trace_path,
   // Initializing for algorithms which require special handling (not in
   // simple_algos)
   if (init_func) {
-    cache = init_func(cc_params, eviction_params);
+    const char *cache_params = eviction_params;
+    char *three_lcache_params = NULL;
+#ifdef ENABLE_3L_CACHE
+    if (strcasecmp(eviction_algo, "3LCache") == 0 &&
+        three_lcache_model != NULL) {
+      const char *prefix =
+          (eviction_params == NULL || eviction_params[0] == '\0') ? ""
+                                                                  : eviction_params;
+      const char *separator =
+          (eviction_params == NULL || eviction_params[0] == '\0') ? "" : ",";
+      size_t params_len = strlen(prefix) + strlen(separator) +
+                          strlen("model=") + strlen(three_lcache_model) + 1;
+      three_lcache_params = (char *)malloc(params_len);
+      if (three_lcache_params == NULL) {
+        ERROR("failed to allocate memory for 3LCache params\n");
+        abort();
+      }
+      snprintf(three_lcache_params, params_len, "%s%smodel=%s", prefix,
+               separator, three_lcache_model);
+      cache_params = three_lcache_params;
+    }
+#endif
+    cache = init_func(cc_params, cache_params);
+    if (three_lcache_params != NULL) {
+      free(three_lcache_params);
+    }
   } else if (strcasecmp(eviction_algo, "hyperbolic") == 0) {
     cc_params.hashpower = MAX(cc_params.hashpower - 8, 16);
     cache = Hyperbolic_init(cc_params, eviction_params);

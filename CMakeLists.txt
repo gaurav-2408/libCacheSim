@@ -168,10 +168,13 @@ endif()
 
 find_package(Threads)
 
-if(ENABLE_GLCACHE)
+if(ENABLE_GLCACHE OR ENABLE_3L_CACHE)
     find_package(xgboost REQUIRED)
     include_directories(${XGBOOST_INCLUDE_DIR})
     list(APPEND dependency_libs xgboost::xgboost)
+endif()
+
+if(ENABLE_GLCACHE)
     add_compile_definitions(ENABLE_GLCACHE=1)
     message(STATUS "XGBOOST_INCLUDE_DIR=${XGBOOST_INCLUDE_DIR}")
 endif()
