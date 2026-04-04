@@ -326,11 +326,24 @@ class ThreeLCacheCache : public webcachesim::Cache {
       {"nthread", "1"},
       {"tree_method", "hist"},
   };
+  unordered_map<string, string> randomforest_training_params = {
+      {"booster", "gbtree"},
+      {"objective", "reg:squarederror"},
+      {"eta", "1.0"},
+      {"max_depth", "5"},
+      {"subsample", "0.8"},
+      {"colsample_bynode", "0.8"},
+      {"num_parallel_tree", "16"},
+      {"verbosity", "0"},
+      {"nthread", "1"},
+      {"tree_method", "hist"},
+  };
 
   enum ObjectiveT : uint8_t { byte_miss_ratio = 0, object_miss_ratio = 1 };
   enum ModelBackendT : uint8_t {
     lightgbm_backend = 0,
-    xgboost_backend = 1
+    xgboost_backend = 1,
+    randomforest_backend = 2
   };
   ObjectiveT objective = byte_miss_ratio;
   ModelBackendT model_backend = lightgbm_backend;
@@ -350,12 +363,16 @@ class ThreeLCacheCache : public webcachesim::Cache {
       } else if (it.first == "learning_rate") {
         training_params["learning_rate"] = it.second;
         xgboost_training_params["eta"] = it.second;
+        randomforest_training_params["eta"] = it.second;
       } else if (it.first == "num_threads") {
         training_params["num_threads"] = it.second;
         xgboost_training_params["nthread"] = it.second;
+        randomforest_training_params["nthread"] = it.second;
       } else if (it.first == "num_leaves") {
         training_params["num_leaves"] = it.second;
         xgboost_training_params["max_depth"] =
+            to_string(max(1, (int)ceil(log2(stod(it.second)))));
+        randomforest_training_params["max_depth"] =
             to_string(max(1, (int)ceil(log2(stod(it.second)))));
       } else if (it.first == "byte_million_req") {
         byte_million_req = stoull(it.second);
@@ -368,6 +385,9 @@ class ThreeLCacheCache : public webcachesim::Cache {
         } else if (it.second == "xgboost") {
           model_backend = xgboost_backend;
           model_name = "xgboost";
+        } else if (it.second == "randomforest") {
+          model_backend = randomforest_backend;
+          model_name = "randomforest";
         } else {
           cerr << "error: unknown model backend " << it.second << endl;
           exit(-1);
@@ -387,6 +407,8 @@ class ThreeLCacheCache : public webcachesim::Cache {
     }
 
     if (objective == object_miss_ratio) sample_boundary = -1;
+    randomforest_training_params["num_parallel_tree"] =
+        training_params["num_iterations"];
     memset(object_distribution_n_eviction, 0, sizeof(int32_t) * 16);
     memset(evcition_distribution, 0, sizeof(uint64_t) * 4);
     n_feature = max_n_past_timestamps + 2;

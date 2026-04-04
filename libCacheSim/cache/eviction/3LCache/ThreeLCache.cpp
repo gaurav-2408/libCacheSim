@@ -109,6 +109,11 @@ void ThreeLCacheCache::train() {
     }
     LGBM_DatasetFree(trainData);
   } else {
+    const auto &xgb_params = model_backend == randomforest_backend
+                                 ? randomforest_training_params
+                                 : xgboost_training_params;
+    int n_rounds =
+        model_backend == randomforest_backend ? 1 : stoi(training_params["num_iterations"]);
     vector<float> dense = csr_to_dense(training_data, n_feature);
     XGBoostDMatrixHandle trainData = nullptr;
     check_xgboost(XGDMatrixCreateFromMat(dense.data(), training_data->labels.size(),
@@ -124,12 +129,12 @@ void ThreeLCacheCache::train() {
     XGBoostDMatrixHandle dmats[1] = {trainData};
     check_xgboost(XGBoosterCreate(dmats, 1, &xgb_booster),
                   "XGBoosterCreate");
-    for (const auto &pair : xgboost_training_params) {
+    for (const auto &pair : xgb_params) {
       check_xgboost(XGBoosterSetParam(xgb_booster, pair.first.c_str(),
                                       pair.second.c_str()),
                     "XGBoosterSetParam");
     }
-    for (int i = 0; i < stoi(training_params["num_iterations"]); i++) {
+    for (int i = 0; i < n_rounds; i++) {
       check_xgboost(XGBoosterUpdateOneIter(xgb_booster, i, trainData),
                     "XGBoosterUpdateOneIter");
     }
