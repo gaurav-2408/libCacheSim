@@ -15,10 +15,15 @@
   "runtime_sec,throughput_mqps\n"
 #define SIDE_BY_SIDE_HEADER                                                   \
   "trace_path,cache_name,cache_size,n_req,"                                   \
-  "lightgbm_miss_ratio,xgboost_miss_ratio,miss_ratio_delta,"                  \
-  "lightgbm_byte_miss_ratio,xgboost_byte_miss_ratio,byte_miss_ratio_delta,"   \
-  "lightgbm_runtime_sec,xgboost_runtime_sec,runtime_ratio_xgboost_vs_lightgbm," \
-  "lightgbm_throughput_mqps,xgboost_throughput_mqps,throughput_delta_mqps\n"
+  "lightgbm_runs,xgboost_runs,"                                               \
+  "lightgbm_miss_ratio_mean,xgboost_miss_ratio_mean,miss_ratio_delta_mean,"   \
+  "lightgbm_byte_miss_ratio_mean,xgboost_byte_miss_ratio_mean,byte_miss_ratio_delta_mean," \
+  "lightgbm_runtime_sec_mean,lightgbm_runtime_sec_stddev,"                    \
+  "xgboost_runtime_sec_mean,xgboost_runtime_sec_stddev,"                      \
+  "runtime_ratio_xgboost_vs_lightgbm_mean,"                                   \
+  "lightgbm_throughput_mqps_mean,lightgbm_throughput_mqps_stddev,"            \
+  "xgboost_throughput_mqps_mean,xgboost_throughput_mqps_stddev,"              \
+  "throughput_delta_mqps_mean\n"
 
 typedef struct {
   char trace_path[512];
@@ -40,14 +45,26 @@ typedef struct {
 } comparison_row_vec_t;
 
 typedef struct {
+  uint64_t count;
+  double miss_ratio_sum;
+  double miss_ratio_sq_sum;
+  double byte_miss_ratio_sum;
+  double byte_miss_ratio_sq_sum;
+  uint64_t runtime_count;
+  double runtime_sum;
+  double runtime_sq_sum;
+  uint64_t throughput_count;
+  double throughput_sum;
+  double throughput_sq_sum;
+} aggregate_stats_t;
+
+typedef struct {
   char trace_path[512];
   char base_cache_name[256];
   uint64_t cache_size;
   uint64_t n_req;
-  bool has_lightgbm;
-  bool has_xgboost;
-  comparison_row_t lightgbm;
-  comparison_row_t xgboost;
+  aggregate_stats_t lightgbm;
+  aggregate_stats_t xgboost;
 } side_by_side_entry_t;
 
 typedef struct {
@@ -217,19 +234,54 @@ static side_by_side_entry_t *find_or_add_entry(side_by_side_vec_t *entries,
   return entry;
 }
 
+static void accumulate_stats(aggregate_stats_t *stats, const comparison_row_t *row) {
+  stats->count++;
+  stats->miss_ratio_sum += row->miss_ratio;
+  stats->miss_ratio_sq_sum += row->miss_ratio * row->miss_ratio;
+  stats->byte_miss_ratio_sum += row->byte_miss_ratio;
+  stats->byte_miss_ratio_sq_sum += row->byte_miss_ratio * row->byte_miss_ratio;
+  if (!isnan(row->runtime_sec)) {
+    stats->runtime_count++;
+    stats->runtime_sum += row->runtime_sec;
+    stats->runtime_sq_sum += row->runtime_sec * row->runtime_sec;
+  }
+  if (!isnan(row->throughput_mqps)) {
+    stats->throughput_count++;
+    stats->throughput_sum += row->throughput_mqps;
+    stats->throughput_sq_sum += row->throughput_mqps * row->throughput_mqps;
+  }
+}
+
 static void build_side_by_side_rows(const comparison_row_vec_t *rows,
                                     side_by_side_vec_t *entries) {
   for (size_t i = 0; i < rows->size; ++i) {
     const comparison_row_t *row = &rows->rows[i];
     side_by_side_entry_t *entry = find_or_add_entry(entries, row);
     if (strcmp(row->model, "lightgbm") == 0) {
-      entry->lightgbm = *row;
-      entry->has_lightgbm = true;
+      accumulate_stats(&entry->lightgbm, row);
     } else if (strcmp(row->model, "xgboost") == 0) {
-      entry->xgboost = *row;
-      entry->has_xgboost = true;
+      accumulate_stats(&entry->xgboost, row);
     }
   }
+}
+
+static double safe_mean(double sum, uint64_t count) {
+  if (count == 0) {
+    return NAN;
+  }
+  return sum / (double)count;
+}
+
+static double safe_stddev(double sum, double sq_sum, uint64_t count) {
+  if (count == 0) {
+    return NAN;
+  }
+  double mean = sum / (double)count;
+  double variance = sq_sum / (double)count - mean * mean;
+  if (variance < 0.0 && variance > -1e-12) {
+    variance = 0.0;
+  }
+  return variance < 0.0 ? NAN : sqrt(variance);
 }
 
 static void write_metric_or_blank(FILE *file, double value) {
@@ -252,56 +304,73 @@ static void rewrite_side_by_side_file(const char *side_path,
   fputs(SIDE_BY_SIDE_HEADER, side_file);
   for (size_t i = 0; i < entries->size; ++i) {
     const side_by_side_entry_t *entry = &entries->entries[i];
+    double lightgbm_miss_mean =
+        safe_mean(entry->lightgbm.miss_ratio_sum, entry->lightgbm.count);
+    double xgboost_miss_mean =
+        safe_mean(entry->xgboost.miss_ratio_sum, entry->xgboost.count);
+    double lightgbm_byte_miss_mean = safe_mean(entry->lightgbm.byte_miss_ratio_sum,
+                                               entry->lightgbm.count);
+    double xgboost_byte_miss_mean = safe_mean(entry->xgboost.byte_miss_ratio_sum,
+                                              entry->xgboost.count);
+    double lightgbm_runtime_mean =
+        safe_mean(entry->lightgbm.runtime_sum, entry->lightgbm.runtime_count);
+    double lightgbm_runtime_stddev = safe_stddev(
+        entry->lightgbm.runtime_sum, entry->lightgbm.runtime_sq_sum,
+        entry->lightgbm.runtime_count);
+    double xgboost_runtime_mean =
+        safe_mean(entry->xgboost.runtime_sum, entry->xgboost.runtime_count);
+    double xgboost_runtime_stddev = safe_stddev(
+        entry->xgboost.runtime_sum, entry->xgboost.runtime_sq_sum,
+        entry->xgboost.runtime_count);
+    double lightgbm_throughput_mean = safe_mean(entry->lightgbm.throughput_sum,
+                                                entry->lightgbm.throughput_count);
+    double lightgbm_throughput_stddev = safe_stddev(
+        entry->lightgbm.throughput_sum, entry->lightgbm.throughput_sq_sum,
+        entry->lightgbm.throughput_count);
+    double xgboost_throughput_mean = safe_mean(entry->xgboost.throughput_sum,
+                                               entry->xgboost.throughput_count);
+    double xgboost_throughput_stddev = safe_stddev(
+        entry->xgboost.throughput_sum, entry->xgboost.throughput_sq_sum,
+        entry->xgboost.throughput_count);
+
     fprintf(side_file, "\"%s\",\"%s\",%" PRIu64 ",%" PRIu64, entry->trace_path,
             entry->base_cache_name, entry->cache_size, entry->n_req);
+    fprintf(side_file, ",%" PRIu64 ",%" PRIu64, entry->lightgbm.count,
+            entry->xgboost.count);
 
-    write_metric_or_blank(side_file,
-                          entry->has_lightgbm ? entry->lightgbm.miss_ratio : NAN);
-    write_metric_or_blank(side_file,
-                          entry->has_xgboost ? entry->xgboost.miss_ratio : NAN);
+    write_metric_or_blank(side_file, lightgbm_miss_mean);
+    write_metric_or_blank(side_file, xgboost_miss_mean);
     write_metric_or_blank(
-        side_file,
-        entry->has_lightgbm && entry->has_xgboost
-            ? entry->xgboost.miss_ratio - entry->lightgbm.miss_ratio
-            : NAN);
+        side_file, !isnan(lightgbm_miss_mean) && !isnan(xgboost_miss_mean)
+                       ? xgboost_miss_mean - lightgbm_miss_mean
+                       : NAN);
 
+    write_metric_or_blank(side_file, lightgbm_byte_miss_mean);
+    write_metric_or_blank(side_file, xgboost_byte_miss_mean);
     write_metric_or_blank(
-        side_file, entry->has_lightgbm ? entry->lightgbm.byte_miss_ratio : NAN);
-    write_metric_or_blank(
-        side_file, entry->has_xgboost ? entry->xgboost.byte_miss_ratio : NAN);
-    write_metric_or_blank(
-        side_file,
-        entry->has_lightgbm && entry->has_xgboost
-            ? entry->xgboost.byte_miss_ratio - entry->lightgbm.byte_miss_ratio
-            : NAN);
+        side_file, !isnan(lightgbm_byte_miss_mean) && !isnan(xgboost_byte_miss_mean)
+                       ? xgboost_byte_miss_mean - lightgbm_byte_miss_mean
+                       : NAN);
 
-    write_metric_or_blank(side_file,
-                          entry->has_lightgbm ? entry->lightgbm.runtime_sec : NAN);
-    write_metric_or_blank(side_file,
-                          entry->has_xgboost ? entry->xgboost.runtime_sec : NAN);
+    write_metric_or_blank(side_file, lightgbm_runtime_mean);
+    write_metric_or_blank(side_file, lightgbm_runtime_stddev);
+    write_metric_or_blank(side_file, xgboost_runtime_mean);
+    write_metric_or_blank(side_file, xgboost_runtime_stddev);
     write_metric_or_blank(
-        side_file,
-        entry->has_lightgbm && entry->has_xgboost &&
-                !isnan(entry->lightgbm.runtime_sec) &&
-                !isnan(entry->xgboost.runtime_sec) &&
-                entry->lightgbm.runtime_sec > 0.0 &&
-                entry->xgboost.runtime_sec > 0.0
-            ? entry->xgboost.runtime_sec / entry->lightgbm.runtime_sec
-            : NAN);
+        side_file, !isnan(lightgbm_runtime_mean) && !isnan(xgboost_runtime_mean) &&
+                       lightgbm_runtime_mean > 0.0 && xgboost_runtime_mean > 0.0
+                       ? xgboost_runtime_mean / lightgbm_runtime_mean
+                       : NAN);
 
+    write_metric_or_blank(side_file, lightgbm_throughput_mean);
+    write_metric_or_blank(side_file, lightgbm_throughput_stddev);
+    write_metric_or_blank(side_file, xgboost_throughput_mean);
+    write_metric_or_blank(side_file, xgboost_throughput_stddev);
     write_metric_or_blank(
-        side_file,
-        entry->has_lightgbm ? entry->lightgbm.throughput_mqps : NAN);
-    write_metric_or_blank(
-        side_file,
-        entry->has_xgboost ? entry->xgboost.throughput_mqps : NAN);
-    write_metric_or_blank(
-        side_file,
-        entry->has_lightgbm && entry->has_xgboost &&
-                !isnan(entry->lightgbm.throughput_mqps) &&
-                !isnan(entry->xgboost.throughput_mqps)
-            ? entry->xgboost.throughput_mqps - entry->lightgbm.throughput_mqps
-            : NAN);
+        side_file, !isnan(lightgbm_throughput_mean) &&
+                       !isnan(xgboost_throughput_mean)
+                       ? xgboost_throughput_mean - lightgbm_throughput_mean
+                       : NAN);
     fprintf(side_file, "\n");
   }
 
