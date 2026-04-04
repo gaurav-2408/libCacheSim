@@ -15,19 +15,22 @@
   "runtime_sec,throughput_mqps\n"
 #define SIDE_BY_SIDE_HEADER                                                   \
   "trace_path,cache_name,cache_size,n_req,"                                   \
-  "lightgbm_runs,xgboost_runs,randomforest_runs,"                             \
-  "lightgbm_miss_ratio_mean,xgboost_miss_ratio_mean,randomforest_miss_ratio_mean," \
-  "xgboost_minus_lightgbm_miss_ratio_mean,randomforest_minus_lightgbm_miss_ratio_mean," \
-  "lightgbm_byte_miss_ratio_mean,xgboost_byte_miss_ratio_mean,randomforest_byte_miss_ratio_mean," \
-  "xgboost_minus_lightgbm_byte_miss_ratio_mean,randomforest_minus_lightgbm_byte_miss_ratio_mean," \
+  "lightgbm_runs,xgboost_runs,randomforest_runs,hybrid_runs,"                 \
+  "lightgbm_miss_ratio_mean,xgboost_miss_ratio_mean,randomforest_miss_ratio_mean,hybrid_miss_ratio_mean," \
+  "xgboost_minus_lightgbm_miss_ratio_mean,randomforest_minus_lightgbm_miss_ratio_mean,hybrid_minus_lightgbm_miss_ratio_mean," \
+  "lightgbm_byte_miss_ratio_mean,xgboost_byte_miss_ratio_mean,randomforest_byte_miss_ratio_mean,hybrid_byte_miss_ratio_mean," \
+  "xgboost_minus_lightgbm_byte_miss_ratio_mean,randomforest_minus_lightgbm_byte_miss_ratio_mean,hybrid_minus_lightgbm_byte_miss_ratio_mean," \
   "lightgbm_runtime_sec_mean,lightgbm_runtime_sec_stddev,"                    \
   "xgboost_runtime_sec_mean,xgboost_runtime_sec_stddev,"                      \
   "randomforest_runtime_sec_mean,randomforest_runtime_sec_stddev,"            \
-  "xgboost_runtime_ratio_vs_lightgbm_mean,randomforest_runtime_ratio_vs_lightgbm_mean," \
+  "hybrid_runtime_sec_mean,hybrid_runtime_sec_stddev,"                        \
+  "xgboost_runtime_ratio_vs_lightgbm_mean,randomforest_runtime_ratio_vs_lightgbm_mean,hybrid_runtime_ratio_vs_lightgbm_mean," \
   "lightgbm_throughput_mqps_mean,lightgbm_throughput_mqps_stddev,"            \
   "xgboost_throughput_mqps_mean,xgboost_throughput_mqps_stddev,"              \
   "randomforest_throughput_mqps_mean,randomforest_throughput_mqps_stddev,"    \
-  "xgboost_minus_lightgbm_throughput_mqps_mean,randomforest_minus_lightgbm_throughput_mqps_mean\n"
+  "hybrid_throughput_mqps_mean,hybrid_throughput_mqps_stddev,"                \
+  "xgboost_minus_lightgbm_throughput_mqps_mean,randomforest_minus_lightgbm_throughput_mqps_mean,hybrid_minus_lightgbm_throughput_mqps_mean," \
+  "best_miss_model,best_byte_miss_model,fastest_model,highest_throughput_model\n"
 
 typedef struct {
   char trace_path[512];
@@ -70,6 +73,7 @@ typedef struct {
   aggregate_stats_t lightgbm;
   aggregate_stats_t xgboost;
   aggregate_stats_t randomforest;
+  aggregate_stats_t hybrid;
 } side_by_side_entry_t;
 
 typedef struct {
@@ -268,8 +272,58 @@ static void build_side_by_side_rows(const comparison_row_vec_t *rows,
       accumulate_stats(&entry->xgboost, row);
     } else if (strcmp(row->model, "randomforest") == 0) {
       accumulate_stats(&entry->randomforest, row);
+    } else if (strcmp(row->model, "hybrid") == 0) {
+      accumulate_stats(&entry->hybrid, row);
     }
   }
+}
+
+static const char *best_model_by_min(double a, const char *an, double b,
+                                     const char *bn, double c, const char *cn,
+                                     double d, const char *dn) {
+  double best = NAN;
+  const char *best_name = "";
+  if (!isnan(a)) {
+    best = a;
+    best_name = an;
+  }
+  if (!isnan(b) && (isnan(best) || b < best)) {
+    best = b;
+    best_name = bn;
+  }
+  if (!isnan(c) && (isnan(best) || c < best)) {
+    best = c;
+    best_name = cn;
+  }
+  if (!isnan(d) && (isnan(best) || d < best)) {
+    best = d;
+    best_name = dn;
+  }
+  return best_name;
+}
+
+static const char *best_model_by_max(double a, const char *an, double b,
+                                     const char *bn, double c, const char *cn,
+                                     double d, const char *dn) {
+  double best = NAN;
+  const char *best_name = "";
+  if (!isnan(a)) {
+    best = a;
+    best_name = an;
+  }
+  if (!isnan(b) && (isnan(best) || b > best)) {
+    best = b;
+    best_name = bn;
+  }
+  if (!isnan(c) && (isnan(best) || c > best)) {
+    best = c;
+    best_name = cn;
+  }
+  if (!isnan(d) && (isnan(best) || d > best)) {
+    best = d;
+    best_name = dn;
+  }
+  return best_name;
 }
 
 static double safe_mean(double sum, uint64_t count) {
@@ -317,12 +371,16 @@ static void rewrite_side_by_side_file(const char *side_path,
         safe_mean(entry->xgboost.miss_ratio_sum, entry->xgboost.count);
     double randomforest_miss_mean =
         safe_mean(entry->randomforest.miss_ratio_sum, entry->randomforest.count);
+    double hybrid_miss_mean =
+        safe_mean(entry->hybrid.miss_ratio_sum, entry->hybrid.count);
     double lightgbm_byte_miss_mean = safe_mean(entry->lightgbm.byte_miss_ratio_sum,
                                                entry->lightgbm.count);
     double xgboost_byte_miss_mean = safe_mean(entry->xgboost.byte_miss_ratio_sum,
                                               entry->xgboost.count);
     double randomforest_byte_miss_mean = safe_mean(
         entry->randomforest.byte_miss_ratio_sum, entry->randomforest.count);
+    double hybrid_byte_miss_mean =
+        safe_mean(entry->hybrid.byte_miss_ratio_sum, entry->hybrid.count);
     double lightgbm_runtime_mean =
         safe_mean(entry->lightgbm.runtime_sum, entry->lightgbm.runtime_count);
     double lightgbm_runtime_stddev = safe_stddev(
@@ -338,6 +396,11 @@ static void rewrite_side_by_side_file(const char *side_path,
     double randomforest_runtime_stddev = safe_stddev(
         entry->randomforest.runtime_sum, entry->randomforest.runtime_sq_sum,
         entry->randomforest.runtime_count);
+    double hybrid_runtime_mean =
+        safe_mean(entry->hybrid.runtime_sum, entry->hybrid.runtime_count);
+    double hybrid_runtime_stddev = safe_stddev(entry->hybrid.runtime_sum,
+                                               entry->hybrid.runtime_sq_sum,
+                                               entry->hybrid.runtime_count);
     double lightgbm_throughput_mean = safe_mean(entry->lightgbm.throughput_sum,
                                                 entry->lightgbm.throughput_count);
     double lightgbm_throughput_stddev = safe_stddev(
@@ -353,15 +416,36 @@ static void rewrite_side_by_side_file(const char *side_path,
     double randomforest_throughput_stddev = safe_stddev(
         entry->randomforest.throughput_sum, entry->randomforest.throughput_sq_sum,
         entry->randomforest.throughput_count);
+    double hybrid_throughput_mean =
+        safe_mean(entry->hybrid.throughput_sum, entry->hybrid.throughput_count);
+    double hybrid_throughput_stddev =
+        safe_stddev(entry->hybrid.throughput_sum, entry->hybrid.throughput_sq_sum,
+                    entry->hybrid.throughput_count);
+    const char *best_miss_model = best_model_by_min(
+        lightgbm_miss_mean, "lightgbm", xgboost_miss_mean, "xgboost",
+        randomforest_miss_mean, "randomforest", hybrid_miss_mean, "hybrid");
+    const char *best_byte_miss_model = best_model_by_min(
+        lightgbm_byte_miss_mean, "lightgbm", xgboost_byte_miss_mean, "xgboost",
+        randomforest_byte_miss_mean, "randomforest", hybrid_byte_miss_mean,
+        "hybrid");
+    const char *fastest_model = best_model_by_min(
+        lightgbm_runtime_mean, "lightgbm", xgboost_runtime_mean, "xgboost",
+        randomforest_runtime_mean, "randomforest", hybrid_runtime_mean, "hybrid");
+    const char *highest_throughput_model = best_model_by_max(
+        lightgbm_throughput_mean, "lightgbm", xgboost_throughput_mean, "xgboost",
+        randomforest_throughput_mean, "randomforest", hybrid_throughput_mean,
+        "hybrid");
 
     fprintf(side_file, "\"%s\",\"%s\",%" PRIu64 ",%" PRIu64, entry->trace_path,
             entry->base_cache_name, entry->cache_size, entry->n_req);
-    fprintf(side_file, ",%" PRIu64 ",%" PRIu64 ",%" PRIu64, entry->lightgbm.count,
-            entry->xgboost.count, entry->randomforest.count);
+    fprintf(side_file, ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64,
+            entry->lightgbm.count, entry->xgboost.count, entry->randomforest.count,
+            entry->hybrid.count);
 
     write_metric_or_blank(side_file, lightgbm_miss_mean);
     write_metric_or_blank(side_file, xgboost_miss_mean);
     write_metric_or_blank(side_file, randomforest_miss_mean);
+    write_metric_or_blank(side_file, hybrid_miss_mean);
     write_metric_or_blank(
         side_file, !isnan(lightgbm_miss_mean) && !isnan(xgboost_miss_mean)
                        ? xgboost_miss_mean - lightgbm_miss_mean
@@ -370,10 +454,15 @@ static void rewrite_side_by_side_file(const char *side_path,
         side_file, !isnan(lightgbm_miss_mean) && !isnan(randomforest_miss_mean)
                        ? randomforest_miss_mean - lightgbm_miss_mean
                        : NAN);
+    write_metric_or_blank(
+        side_file, !isnan(lightgbm_miss_mean) && !isnan(hybrid_miss_mean)
+                       ? hybrid_miss_mean - lightgbm_miss_mean
+                       : NAN);
 
     write_metric_or_blank(side_file, lightgbm_byte_miss_mean);
     write_metric_or_blank(side_file, xgboost_byte_miss_mean);
     write_metric_or_blank(side_file, randomforest_byte_miss_mean);
+    write_metric_or_blank(side_file, hybrid_byte_miss_mean);
     write_metric_or_blank(
         side_file, !isnan(lightgbm_byte_miss_mean) && !isnan(xgboost_byte_miss_mean)
                        ? xgboost_byte_miss_mean - lightgbm_byte_miss_mean
@@ -383,6 +472,10 @@ static void rewrite_side_by_side_file(const char *side_path,
         !isnan(lightgbm_byte_miss_mean) && !isnan(randomforest_byte_miss_mean)
             ? randomforest_byte_miss_mean - lightgbm_byte_miss_mean
             : NAN);
+    write_metric_or_blank(
+        side_file, !isnan(lightgbm_byte_miss_mean) && !isnan(hybrid_byte_miss_mean)
+                       ? hybrid_byte_miss_mean - lightgbm_byte_miss_mean
+                       : NAN);
 
     write_metric_or_blank(side_file, lightgbm_runtime_mean);
     write_metric_or_blank(side_file, lightgbm_runtime_stddev);
@@ -390,6 +483,8 @@ static void rewrite_side_by_side_file(const char *side_path,
     write_metric_or_blank(side_file, xgboost_runtime_stddev);
     write_metric_or_blank(side_file, randomforest_runtime_mean);
     write_metric_or_blank(side_file, randomforest_runtime_stddev);
+    write_metric_or_blank(side_file, hybrid_runtime_mean);
+    write_metric_or_blank(side_file, hybrid_runtime_stddev);
     write_metric_or_blank(
         side_file, !isnan(lightgbm_runtime_mean) && !isnan(xgboost_runtime_mean) &&
                        lightgbm_runtime_mean > 0.0 && xgboost_runtime_mean > 0.0
@@ -402,6 +497,11 @@ static void rewrite_side_by_side_file(const char *side_path,
                        randomforest_runtime_mean > 0.0
                        ? randomforest_runtime_mean / lightgbm_runtime_mean
                        : NAN);
+    write_metric_or_blank(
+        side_file, !isnan(lightgbm_runtime_mean) && !isnan(hybrid_runtime_mean) &&
+                       lightgbm_runtime_mean > 0.0 && hybrid_runtime_mean > 0.0
+                       ? hybrid_runtime_mean / lightgbm_runtime_mean
+                       : NAN);
 
     write_metric_or_blank(side_file, lightgbm_throughput_mean);
     write_metric_or_blank(side_file, lightgbm_throughput_stddev);
@@ -409,6 +509,8 @@ static void rewrite_side_by_side_file(const char *side_path,
     write_metric_or_blank(side_file, xgboost_throughput_stddev);
     write_metric_or_blank(side_file, randomforest_throughput_mean);
     write_metric_or_blank(side_file, randomforest_throughput_stddev);
+    write_metric_or_blank(side_file, hybrid_throughput_mean);
+    write_metric_or_blank(side_file, hybrid_throughput_stddev);
     write_metric_or_blank(
         side_file, !isnan(lightgbm_throughput_mean) &&
                        !isnan(xgboost_throughput_mean)
@@ -419,7 +521,12 @@ static void rewrite_side_by_side_file(const char *side_path,
                        !isnan(randomforest_throughput_mean)
                        ? randomforest_throughput_mean - lightgbm_throughput_mean
                        : NAN);
-    fprintf(side_file, "\n");
+    write_metric_or_blank(
+        side_file, !isnan(lightgbm_throughput_mean) && !isnan(hybrid_throughput_mean)
+                       ? hybrid_throughput_mean - lightgbm_throughput_mean
+                       : NAN);
+    fprintf(side_file, ",%s,%s,%s,%s\n", best_miss_model, best_byte_miss_model,
+            fastest_model, highest_throughput_model);
   }
 
   fclose(side_file);

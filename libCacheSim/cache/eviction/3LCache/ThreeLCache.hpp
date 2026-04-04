@@ -305,6 +305,7 @@ class ThreeLCacheCache : public webcachesim::Cache {
   double inference_time = 0;
 
   void *booster = nullptr;
+  void *booster_secondary = nullptr;
 
   unordered_map<string, string> training_params = {
       {"boosting", "gbdt"},     {"objective", "regression"},
@@ -343,7 +344,8 @@ class ThreeLCacheCache : public webcachesim::Cache {
   enum ModelBackendT : uint8_t {
     lightgbm_backend = 0,
     xgboost_backend = 1,
-    randomforest_backend = 2
+    randomforest_backend = 2,
+    hybrid_backend = 3
   };
   ObjectiveT objective = byte_miss_ratio;
   ModelBackendT model_backend = lightgbm_backend;
@@ -388,6 +390,9 @@ class ThreeLCacheCache : public webcachesim::Cache {
         } else if (it.second == "randomforest") {
           model_backend = randomforest_backend;
           model_name = "randomforest";
+        } else if (it.second == "hybrid") {
+          model_backend = hybrid_backend;
+          model_name = "hybrid";
         } else {
           cerr << "error: unknown model backend " << it.second << endl;
           exit(-1);

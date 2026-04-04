@@ -22,7 +22,7 @@ if [[ -n "${NUM_REQ}" ]]; then
   COMMON_ARGS=("--num-req=${NUM_REQ}" "${COMMON_ARGS[@]}")
 fi
 
-for model in lightgbm xgboost randomforest; do
+for model in lightgbm xgboost randomforest hybrid; do
   echo "=== Running 3LCache with ${model} ==="
   ./bin/cachesim "${COMMON_ARGS[@]}" "${model}"
 done
