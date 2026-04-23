@@ -15,6 +15,10 @@ example/cacheSimulatorC/cmake-build-debug
 fig/
 result/
 data_large/
+.cache_dataset_upstream/
+.three_l_cache_upstream/
+3L-Cache-main.zip
+data/paper/
 # Chaos
 sftp-config.json
 # Clangd cache
