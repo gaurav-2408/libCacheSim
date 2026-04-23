@@ -1,0 +1,9 @@
+dataset_name,trace_path,trace_type,trace_type_params
+CloudPhysics,../data/cloudPhysicsIO.vscsi,vscsi,
+TencentPhoto,../data/paper/tencent_photo2.oracleGeneral.zst,oracleGeneralBin,
+Wikipedia CDN,../data/paper/wiki_2019t.oracleGeneral.zst,oracleGeneralBin,
+Tencent CBS,../data/paper/tencentBlock_25909.oracleGeneral.zst,oracleGeneralBin,
+Twitter,../data/twitter_cluster52.csv,csv,"time-col=1,obj-id-col=2,obj-size-col=3,delimiter=,,obj-id-is-num=1"
+Alibaba,../data/paper/alibabaBlock_961.oracleGeneral.zst,oracleGeneralBin,
+Meta KV,../data/paper/meta_kvcache_traces_1.oracleGeneral.bin.zst,oracleGeneralBin,
+Meta CDN,../data/paper/meta_reag.oracleGeneral.zst,oracleGeneralBin,
